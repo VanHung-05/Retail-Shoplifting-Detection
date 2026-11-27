@@ -27,7 +27,7 @@ python -m streamlit run demo/app.py
 ```
 
 Mở `http://127.0.0.1:8501`. Chọn **Tải video**, tải MP4 để demo tự phân tích và hiển thị bản phát lại có khung cùng bảng điểm CSV. Sau khi đổi ngưỡng tô khung,
-bấm **Tạo video có khung theo dõi** để cập nhật bản phát lại.
+bấm **Áp dụng ngưỡng cho video** ở thanh bên để cập nhật bản phát lại.
 Chọn **Camera trực tiếp** và bấm **Mở camera** để xem điểm cập nhật từ
 camera của máy chạy demo. Trên macOS, cấp quyền Camera cho ứng dụng chạy
 Streamlit (ví dụ Terminal) nếu hệ thống yêu cầu. Bấm **Dừng camera** khi xem xong.
@@ -133,7 +133,7 @@ hai nguồn, rồi fit lại NB03 chỉ trên train của thực nghiệm đó.
 ### 4. Baseline One-Class SVM
 
 Chạy [NB05](notebooks/05-train-evaluate-one-class-svm.ipynb) sau NB03.
-Trên Kaggle, gắn thư mục `retail_reduction` vào Inputs. Khi có nhiều bộ
+Trên Kaggle, gắn output NB03, ví dụ `retail_reduction_testk_218`, vào Inputs. Khi có nhiều bộ
 output hoặc chạy cục bộ, đặt biến môi trường ở đầu notebook, trước phần
 đọc dữ liệu.
 
@@ -144,14 +144,14 @@ os.environ["RETAIL_REDUCTION_DIR"] = "/duong/dan/toi/retail_reduction"
 os.environ["RETAIL_OCSVM_DIR"] = "artifacts/retail_ocsvm"
 ```
 
-NB05 dùng toàn bộ biểu diễn trong manifest NB03, gồm baseline chuẩn hóa
-và PCA/rSVD tại 16, 32, 64, 128 chiều. Với 9 cặp tham số mỗi biểu diễn,
-notebook thử 81 cấu hình. Bộ One-Class SVM fit
-trên các đoạn thuộc video Normal của train. Phép chiếu lấy từ NB03,
-vốn fit không dùng nhãn trên toàn bộ train. Notebook chọn cấu hình và
-ngưỡng trên validation rồi xuất bảng so sánh, dự đoán test, metric và
-mô hình đã fit. Khi so với MIL, dùng cùng danh sách video được chấm và
-cùng cấp đánh giá video.
+NB05 dùng toàn bộ biểu diễn trong manifest NB03. Phần 1 fit One-Class SVM
+trên các đoạn thuộc video Normal của train. Phần 2 fit riêng trên các
+đoạn thuộc video Shoplifting của train. Phép chiếu lấy từ NB03, vốn fit
+trên toàn bộ train. Với 9 cặp tham số mỗi biểu diễn, bộ output có 25
+biểu diễn sẽ chạy 225 cấu hình cho mỗi phần. Notebook chọn cấu hình và
+ngưỡng trên validation rồi xuất `test_comparison.csv`, dự đoán test và
+mô hình cho từng phần. Khi so với MIL, dùng cùng danh sách video được
+chấm và cùng cấp đánh giá video.
 
 ### NB03 dùng randomized SVD trực tiếp
 
@@ -178,4 +178,4 @@ và `rsvd_gram` là PCA ngẫu nhiên trên Gram.
 Output mặc định là `/kaggle/working/retail_reduction_three_methods`.
 Đặt `RETAIL_REDUCTION_DIR` tới thư mục này khi chạy NB04. Với bản NB05
 đọc toàn bộ biểu diễn từ manifest, cấu hình tương tự sẽ thử 117 cặp
-biểu diễn và siêu tham số.
+biểu diễn và siêu tham số cho mỗi lớp fit.

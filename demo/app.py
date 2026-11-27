@@ -76,12 +76,17 @@ with st.sidebar:
         st.caption(f"Ngưỡng cấp video từ validation: {config['video_threshold']:.4f}")
 
 mode = st.radio('Nguồn video', ('Tải video', 'Camera trực tiếp'), horizontal=True)
+overlay_threshold = st.sidebar.slider(
+    'Ngưỡng tô khung theo điểm đoạn', 0.0, 1.0, 0.5, 0.01,
+    key='overlay_threshold',
+    help='Áp dụng cho cảnh báo theo đoạn. Phân loại toàn video dùng ngưỡng từ validation.',
+)
 camera = st.session_state.get('live_camera')
 
 if mode == 'Camera trực tiếp':
     st.subheader('Camera trực tiếp')
     st.caption('Dùng camera gắn với máy đang chạy Streamlit. Khung xám xuất hiện khi track chưa đủ dữ liệu để tính điểm.')
-    threshold = st.slider('Ngưỡng cảnh báo', 0.0, 1.0, 0.5, 0.01)
+    threshold = overlay_threshold
     start_col, stop_col = st.columns(2)
     running = camera is not None and camera.is_running()
     if start_col.button('Mở camera', type='primary', disabled=running or bool(missing) or not opencv_ready):
@@ -167,11 +172,10 @@ if new_upload and job_key is not None and not missing and opencv_ready:
         score, segments, observations = result
         if score is None:
             st.session_state['analysis_message'] = 'Video đã xử lý. Không có đoạn-người đủ điều kiện chấm điểm.'
-        initial_threshold = st.session_state.get('upload_overlay_threshold', 0.5)
         try:
             bar.progress(0.97, text='Đang tạo video phát lại')
             st.session_state['annotated'] = annotated_mp4(
-                source_bytes, segments, observations, initial_threshold,
+                source_bytes, segments, observations, overlay_threshold,
             )
         except Exception as error:
             st.session_state['playback_error'] = f'Không dựng được bản phát lại H.264: {error}'
@@ -217,9 +221,7 @@ st.caption('Điểm đoạn giúp chọn vị trí cần rà soát. Nhãn dùng 
 left, right = st.columns([3, 2], gap='large')
 with left:
     st.subheader('Phát lại video')
-    overlay_threshold = st.slider('Ngưỡng cảnh báo', 0.0, 1.0, 0.5, 0.01, key='upload_overlay_threshold')
-    if st.button('Tạo video có khung theo dõi'):
-        st.session_state.pop('annotated', None)
+    if st.sidebar.button('Áp dụng ngưỡng'):
         with st.spinner('Đang xuất video H.264…'):
             try:
                 st.session_state['annotated'] = annotated_mp4(
@@ -228,7 +230,12 @@ with left:
             except Exception as error:
                 st.error(f'Lỗi khi xuất video: {error}')
     annotated = st.session_state.get('annotated')
-    if annotated is not None and annotated[0] == overlay_threshold:
+    if annotated is not None:
+        if annotated[0] != overlay_threshold:
+            st.sidebar.caption(
+                f'Video đang dùng ngưỡng {annotated[0]:.2f}. '
+                'Bấm Áp dụng ngưỡng cho video để cập nhật khung.'
+            )
         st.video(annotated[1], format='video/mp4', autoplay=True, muted=True)
         st.download_button('Tải MP4 có khung', annotated[1], 'retail-review.mp4', 'video/mp4')
         st.caption('Đỏ: đạt ngưỡng đoạn. Xanh: dưới ngưỡng đoạn. Xám: chưa có điểm. Bản xuất không có âm thanh.')
