@@ -1,23 +1,54 @@
 # Retail Shoplifting Detection
 
-## Demo Streamlit
+Đồ án Big Data khảo sát mức giảm chiều của đặc trưng Flow + HOG trong video cửa hàng và ảnh hưởng của việc giảm chiều đến khả năng phát hiện shoplifting. Pipeline dùng YOLOv8n và ByteTrack để theo dõi người, Apache Spark để chuẩn hóa và chiếu đặc trưng, và Multiple Instance Learning (MIL) để chấm điểm video từ nhãn cấp video.
 
-Demo chạy cục bộ trên máy và dùng bộ mô hình đã xuất từ NB04. Tải thư mục
-`/kaggle/working/retail_mil_models` từ Kaggle rồi đặt bốn file cùng lượt huấn luyện
-vào `artifacts/retail_mil_models/`:
+## Kết quả chính
 
-- `mil.pt`
-- `preprocess.joblib`
-- `feature_config.json`
-- `model_config.json`
+Trên dữ liệu MNNIT và Zenodo, NB02 trích xuất **4.479 đoạn-người từ 917/976 video**. Mỗi đoạn có **1.160 đặc trưng**.
 
-Dùng bộ artifact NB04 do bạn tạo hoặc từ nguồn tin cậy vì demo nạp
-`preprocess.joblib`. Nếu đã có trọng số `yolov8n.pt`, đặt tại thư mục gốc
-hoặc đặt `RETAIL_YOLO_WEIGHTS` trỏ tới file. Ultralytics có thể tải trọng số
-YOLO ở lần phân tích đầu tiên. Biến `RETAIL_MODEL_DIR` có thể trỏ tới bộ
-mô hình ở đường dẫn khác.
+| Biểu diễn | Giảm số chiều | Phương sai giữ lại trên validation | Parquet | AP validation của MIL |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline chuẩn hóa · 1.160 chiều | 0,00% | 100,00% | 19,91 MiB | 0,7973 |
+| Spark PCA · 128 chiều | 88,97% | 78,79% | 2,27 MiB | **0,8387** |
+| Spark PCA · 218 chiều | 81,21% | **85,03%** | 3,81 MiB | 0,8307 |
+| Spark PCA · 232 chiều | 80,00% | 85,79% | 4,05 MiB | 0,8106 |
 
-Dùng Python 3.10 hoặc 3.11. Từ thư mục repo, chạy:
+**218 chiều** là mức nhỏ nhất trong cơ sở Spark PCA đã fit đạt mục tiêu giữ ít nhất 85% phương sai trên validation. **128 chiều** cho AP validation cao nhất trong 25 cấu hình MIL của lượt chạy đã lưu và được chọn để đánh giá test.
+
+Trên test, MIL với Spark PCA 128 đạt **AP 0,7758**, **ROC-AUC 0,7202** và **F1 0,7374** trên **132/147 video (89,80%)** có đặc trưng. Tại ngưỡng phân loại chọn từ validation, mô hình cảnh báo đúng 66/76 video Shoplifting và cảnh báo sai 37/56 video Normal có điểm. Trong 15 video test thiếu đặc trưng có 13 Normal và 2 Shoplifting.
+
+## Chạy thực nghiệm trên Kaggle
+
+| Bước | Notebook | Đầu vào và đầu ra |
+| --- | --- | --- |
+| 01 | [Kiểm tra dữ liệu và chia tập](notebooks/01-data-audit-split.ipynb) | Đặt `DATA_ROOT` tới thư mục chứa video theo nguồn và nhãn. Kiểm tra metadata, gom các video trùng đã phát hiện rồi xuất `split_manifest.csv`. |
+| 02 | [Trích xuất Flow + HOG](notebooks/02-optical-flow-features.ipynb) | Gắn dữ liệu video và manifest từ NB01. Sửa `MANIFEST` theo phiên chạy, kiểm tra các đường dẫn MP4 và dùng `MAX_VIDEOS=None` để xử lý toàn bộ. |
+| 03 | [So sánh giảm chiều và chọn k](notebooks/03-spark-pca-three-methods-testk.ipynb) | Gắn `flow_hog_features.npz`, `feature_config.json` và `expected_videos.csv` từ NB02. Chạy CPU và xuất Parquet, tham số chiếu cùng bảng chất lượng. |
+| 04 | [Huấn luyện và đánh giá MIL](notebooks/04-train-evaluate-mil-3method-testk.ipynb) | Gắn toàn bộ output NB03. Notebook huấn luyện theo manifest, chọn mô hình trên validation và xuất kết quả test cùng bộ mô hình cho demo. |
+
+NB01 chia train, validation và test theo nhóm nội dung đã phát hiện. NB02 lấy mẫu khoảng 5 FPS và tạo vector Flow + HOG trên cửa sổ 2 giây của từng track. Video không tạo được cửa sổ hợp lệ xuất hiện trong `missing_feature_videos.csv`. Dùng `extraction_errors.csv` để đối chiếu các lỗi xử lý đã ghi.
+
+NB03 fit bộ chuẩn hóa và ba cơ sở chiếu chỉ trên train. Ba nhánh gồm Spark PCA (`pca`), randomized SVD trực tiếp trên driver (`rsvd`) và PCA ngẫu nhiên trên ma trận Gram (`rsvd_gram`). Notebook fit đến 232 chiều, tính phương sai tích lũy của Spark PCA trên validation và tự thêm mức nhỏ nhất đạt 85% vào danh sách xuất của cả ba nhánh. Lượt đã lưu xuất 25 biểu diễn, gồm một baseline và tám mức chiều cho mỗi nhánh. Xem phương sai, sai số tái tạo và dung lượng trong `reduction_quality.csv`. Các số đo Spark đã lưu dùng cấu hình cục bộ `local[2]`.
+
+NB03 mặc định ghi vào `/kaggle/working/retail_reduction_testk_218`. Nếu có nhiều bộ input, đặt `RETAIL_FEATURE_DIR` ở NB03 hoặc `RETAIL_REDUCTION_DIR` ở NB04 trước cell đọc dữ liệu. Khi chạy NB04 trong phiên Kaggle riêng, dùng đường dẫn input thực tế chứa `reduction_manifest.json`.
+
+NB04 gộp tối đa ba logit đoạn-người cao nhất để chấm điểm video. Notebook chọn cấu hình theo Average Precision (AP) và chọn ngưỡng phân loại theo F1 trên validation. Test dùng cấu hình và ngưỡng đã chốt. Xem `validation_comparison.csv`, `test_metrics.json` và `test_predictions.csv` trong `/kaggle/working/retail_mil_models`.
+
+## Chạy demo Streamlit
+
+Tải bốn file từ cùng một lượt NB04 và đặt vào thư mục sau:
+
+```text
+artifacts/retail_mil_models/
+├── feature_config.json
+├── mil.pt
+├── model_config.json
+└── preprocess.joblib
+```
+
+Dùng bộ mô hình do bạn tạo hoặc từ nguồn tin cậy vì demo nạp `preprocess.joblib`. Có thể đặt `RETAIL_MODEL_DIR` để dùng thư mục khác. Nếu đã có `yolov8n.pt`, đặt file ở thư mục gốc dự án hoặc dùng `RETAIL_YOLO_WEIGHTS` để trỏ tới trọng số. Ultralytics có thể tải trọng số ở lần phân tích đầu tiên.
+
+Từ thư mục gốc, dùng Python 3.10 hoặc 3.11:
 
 ```bash
 python3 -m venv .venv
@@ -26,156 +57,9 @@ python -m pip install -r demo/requirements.txt
 python -m streamlit run demo/app.py
 ```
 
-Mở `http://127.0.0.1:8501`. Chọn **Tải video**, tải MP4 để demo tự phân tích và hiển thị bản phát lại có khung cùng bảng điểm CSV. Sau khi đổi ngưỡng tô khung,
-bấm **Áp dụng ngưỡng cho video** ở thanh bên để cập nhật bản phát lại.
-Chọn **Camera trực tiếp** và bấm **Mở camera** để xem điểm cập nhật từ
-camera của máy chạy demo. Trên macOS, cấp quyền Camera cho ứng dụng chạy
-Streamlit (ví dụ Terminal) nếu hệ thống yêu cầu. Bấm **Dừng camera** khi xem xong.
-Ngưỡng tô khung chỉ điều khiển phần hiển thị. Quyết định ở cấp video
-dùng ngưỡng đã lưu từ validation NB04.
+Mở <http://127.0.0.1:8501>.
 
-Demo dùng YOLOv8n, ByteTrack, Flow + HOG 1.160 chiều, phép chiếu từ NB04
-và MIL top-k. Spark và Java chỉ cần cho NB03. Khung và điểm từng đoạn
-giúp rà soát, do mô hình được huấn luyện với nhãn cấp video.
+- **Tải video.** Chọn MP4 dung lượng tối đa 100 MB. Demo tự phân tích, dựng bản phát lại có khung và hiển thị điểm theo thời gian. Sau khi chỉnh thanh **Ngưỡng tô khung theo điểm đoạn** trong sidebar, bấm **Áp dụng ngưỡng** để dựng lại khung từ điểm đã tính. Trong lúc chọn ngưỡng, bản phát lại hiện tại vẫn dùng ngưỡng đã áp dụng trước đó.
+- **Camera trực tiếp.** Bấm **Mở camera** để dùng camera của máy chạy Streamlit. Thanh ngưỡng trong sidebar điều khiển cảnh báo theo đoạn. Trên macOS, cấp quyền Camera cho ứng dụng chạy Streamlit nếu hệ thống yêu cầu. Bấm **Dừng camera** khi xem xong.
 
-## Hoàn thiện thực nghiệm giảm chiều
-
-### 1. Đo độ phủ và cảnh báo sai theo nguồn
-
-Sau khi chạy NB01–NB04, tải `split_manifest.csv` của NB01 và
-`test_predictions.csv` của NB04 từ cùng lượt chạy. Chạy đoạn sau trong một
-cell notebook, đổi hai đường dẫn nếu cần.
-
-```python
-import pandas as pd
-
-manifest = pd.read_csv("split_manifest.csv", usecols=["video_id", "source", "split", "label"])
-pred = pd.read_csv("test_predictions.csv", usecols=["video_id", "label", "score", "predicted"])
-expected = manifest.loc[manifest.split.eq("test")]
-assert pred.video_id.isin(expected.video_id).all()
-audit = expected.merge(pred, on=["video_id", "label"], how="left", validate="one_to_one")
-assert audit.predicted.notna().sum() == len(pred)
-audit["scored"] = audit.predicted.notna()
-audit["false_alarm"] = audit.label.eq(0) & audit.predicted.eq(1)
-summary = audit.groupby(["source", "label"]).agg(
-    expected=("video_id", "size"), scored=("scored", "sum"), false_alarms=("false_alarm", "sum")
-)
-summary["coverage"] = summary.scored / summary.expected
-normal = summary.xs(0, level="label").copy()
-normal["false_positive_rate"] = normal.false_alarms / normal.scored.where(normal.scored.gt(0))
-display(summary, normal)
-display(audit.loc[~audit.scored, ["video_id", "source", "label"]])
-```
-
-Dùng `video_id` đối chiếu với `extraction_errors.csv` và
-`missing_feature_videos.csv` của NB02. Với video thiếu đoạn nhưng không có
-lỗi, kiểm tra video có đủ dài cho cửa sổ 2 giây, tracker có giữ ID đủ lâu
-và mỗi cửa sổ có ít nhất hai cặp frame hợp lệ hay không. Ghi số video
-không chấm được riêng. Với kết quả hiện tại, test có 15 video không chấm
-được và 37 cảnh báo sai trên 56 video Normal có điểm. Nếu cần một ngưỡng
-với ít cảnh báo sai hơn, chọn ngưỡng bằng các video Normal trên validation,
-sau đó giữ cố định khi chấm trên một tập đánh giá độc lập.
-
-### 2. Đo chi phí PCA và PCA ngẫu nhiên trên Gram
-
-Trong NB03, Spark PCA và nhánh `rsvd` cùng fit ở 128 chiều rồi cắt các
-tọa độ đầu cho các cấu hình nhỏ hơn. Vì vậy mỗi thuật toán chỉ có một
-thời gian fit ở mỗi lượt đo. Gọi nhánh `rsvd` là **PCA ngẫu nhiên trên Gram**.
-
-1. Chạy lại toàn bộ NB03 ba lần với cùng input, runtime và Spark master.
-   Đặt `RETAIL_REDUCTION_DIR` khác nhau cho mỗi lượt để giữ CSV riêng.
-2. Lấy `fit_seconds` và `peak_driver_tree_rss_mib` từ
-   `spark_fit_resources.csv`. Lấy `export_seconds` và `parquet_mib` tại
-   `k=128` từ `reduction_quality.csv`, lọc một hàng mỗi phương pháp
-   vì số đo tài nguyên lặp lại ở các split. Thời gian export bao gồm bước
-   ghi Parquet. Ghi median và khoảng min–max của ba lượt.
-3. Nếu cần khảo sát theo số hàng, tạo các tập con 25%, 50% và 100% bằng
-   cách lấy mẫu theo **video** từ manifest, giữ nguyên split, canh tỷ lệ
-   nguồn và nhãn, rồi chạy NB02–NB03 cho từng tập. Kiểm tra mỗi tập còn
-   đủ đoạn train để fit 128 chiều và ghi số hàng train thực tế. Giữ
-   nguyên cấu hình Spark giữa các kích thước. Kết quả với `local[2]`
-   mô tả hiệu năng một máy. Để đo hiệu năng cụm, cần chạy trên nhiều
-   executor và đo cả tài nguyên của executor.
-
-### 3. Kiểm tra AP qua nhiều seed
-
-Dùng cùng output NB03 cho mọi lượt. Trong bản sao NB04, giữ lại ba cấu hình
-ngay sau khi tạo `paths` từ manifest.
-
-```python
-keep = [("raw", feature_dim), ("pca", 32), ("pca", 128)]
-paths = {key: paths[key] for key in keep}
-```
-
-Chạy đến hết phần so sánh validation cho các seed `42, 43, 44, 45, 46`.
-Mỗi lần đổi `SEED` ở phần setup và dùng một thư mục `RETAIL_MODEL_DIR`
-riêng, chẳng hạn `mil_seed_42`. Tổng hợp các CSV sau khi chạy.
-
-```python
-from pathlib import Path
-import pandas as pd
-
-runs = pd.concat([
-    pd.read_csv(Path(f"mil_seed_{seed}") / "validation_comparison.csv").assign(seed=seed)
-    for seed in (42, 43, 44, 45, 46)
-])
-display(runs.groupby(["method", "k"]).average_precision.agg(["mean", "std", "count"]))
-paired = runs.pivot(index="seed", columns=["method", "k"], values="average_precision")
-display((paired["pca", 128] - paired["raw", 1160]).describe())
-```
-
-Dùng chênh lệch AP theo từng seed để xem PCA 128 có cải thiện đều hay
-phụ thuộc vào lượt chạy. Thử nhiều seed trên cùng split đo ảnh hưởng của
-huấn luyện. Để đo khả năng tổng quát hóa theo nguồn, tạo thực nghiệm
-riêng với một nguồn giữ trọn làm test, sau khi kiểm tra clip trùng giữa
-hai nguồn, rồi fit lại NB03 chỉ trên train của thực nghiệm đó.
-
-### 4. Baseline One-Class SVM
-
-Chạy [NB05](notebooks/05-train-evaluate-one-class-svm.ipynb) sau NB03.
-Trên Kaggle, gắn output NB03, ví dụ `retail_reduction_testk_218`, vào Inputs. Khi có nhiều bộ
-output hoặc chạy cục bộ, đặt biến môi trường ở đầu notebook, trước phần
-đọc dữ liệu.
-
-```python
-import os
-
-os.environ["RETAIL_REDUCTION_DIR"] = "/duong/dan/toi/retail_reduction"
-os.environ["RETAIL_OCSVM_DIR"] = "artifacts/retail_ocsvm"
-```
-
-NB05 dùng toàn bộ biểu diễn trong manifest NB03. Phần 1 fit One-Class SVM
-trên các đoạn thuộc video Normal của train. Phần 2 fit riêng trên các
-đoạn thuộc video Shoplifting của train. Phép chiếu lấy từ NB03, vốn fit
-trên toàn bộ train. Với 9 cặp tham số mỗi biểu diễn, bộ output có 25
-biểu diễn sẽ chạy 225 cấu hình cho mỗi phần. Notebook chọn cấu hình và
-ngưỡng trên validation rồi xuất `test_comparison.csv`, dự đoán test và
-mô hình cho từng phần. Khi so với MIL, dùng cùng danh sách video được
-chấm và cùng cấp đánh giá video.
-
-### NB03 dùng randomized SVD trực tiếp
-
-[NB03 — Spark PCA và rSVD trực tiếp](notebooks/03-spark-pca-direct-rsvd.ipynb)
-dùng cùng input của NB02 và xuất mặc định vào
-`/kaggle/working/retail_reduction_direct`. Notebook giữ nguyên các mức
-16, 32, 64, 128 và định dạng của bản NB03 dùng Gram. Spark PCA fit bằng
-Spark ML, còn rSVD fit bằng scikit-learn trên driver với ma trận train
-đã chuẩn hóa. Cả hai nhánh xuất phép chiếu bằng Spark.
-
-Để so sánh kết quả downstream, gắn output mới vào NB04 và NB05, đặt
-`RETAIL_REDUCTION_DIR` trỏ đến thư mục mới và dùng `RETAIL_MODEL_DIR` /
-`RETAIL_OCSVM_DIR` riêng cho kết quả. Dùng cùng input NB02 và runtime
-khi đo lại bản Gram và bản trực tiếp.
-
-### NB03 so sánh cả ba cách tính PCA
-
-[NB03 — Spark PCA, rSVD trực tiếp và PCA ngẫu nhiên trên Gram](notebooks/03-spark-pca-three-methods.ipynb)
-fit cả ba nhánh trên cùng split train và cùng tham số chuẩn hóa. Notebook
-xuất 13 biểu diễn gồm baseline và bốn mức 16, 32, 64, 128 cho mỗi cách.
-Trong CSV và manifest, `pca` là Spark PCA, `rsvd` là rSVD trực tiếp,
-và `rsvd_gram` là PCA ngẫu nhiên trên Gram.
-
-Output mặc định là `/kaggle/working/retail_reduction_three_methods`.
-Đặt `RETAIL_REDUCTION_DIR` tới thư mục này khi chạy NB04. Với bản NB05
-đọc toàn bộ biểu diễn từ manifest, cấu hình tương tự sẽ thử 117 cặp
-biểu diễn và siêu tham số cho mỗi lớp fit.
+Thanh ngưỡng dùng cho điểm đoạn. Kết quả phân loại toàn video dùng ngưỡng đã lưu từ validation. Điểm và khung đánh dấu các đoạn cần người xem rà soát. Demo chạy với bộ mô hình NB04 và trọng số YOLO. Spark và Java dùng ở bước NB03.
