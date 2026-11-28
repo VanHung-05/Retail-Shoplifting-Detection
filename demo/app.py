@@ -13,7 +13,7 @@ from demo.camera import LiveCamera
 from demo.inference import BUNDLE_FILES, analyze_video, detector_weights, load_bundle, render_video
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_DIR = Path(os.getenv('RETAIL_MODEL_DIR', str(ROOT / 'artifacts' / 'retail_mil_models')))
+MODEL_DIR = Path(os.getenv('RETAIL_MODEL_DIR', str(ROOT / 'artifacts' / 'retail_mil_models_v2')))
 
 st.set_page_config(page_title='Retail Video Review', page_icon='🎬', layout='wide')
 st.markdown(

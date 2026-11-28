@@ -1,91 +1,98 @@
 # Retail Shoplifting Detection
 
-Đồ án Big Data khảo sát mức giảm chiều của đặc trưng Flow + HOG trong video cửa hàng và ảnh hưởng của việc giảm chiều đến khả năng phát hiện shoplifting. Pipeline dùng YOLOv8n và ByteTrack để theo dõi người, Apache Spark để chuẩn hóa và chiếu đặc trưng, và Multiple Instance Learning (MIL) để chấm điểm video từ nhãn cấp video.
+Đồ án Big Data khảo sát ảnh hưởng của việc giảm chiều đặc trưng Flow + HOG đến khả năng phát hiện hành vi trộm cắp trong video bán lẻ. Câu hỏi thực nghiệm là giảm được bao nhiêu dung lượng lưu trữ và hiệu năng phát hiện thay đổi thế nào khi giảm số chiều.
 
-## Kết quả chính
+Pipeline dùng YOLOv8n và ByteTrack để theo dõi người, Apache Spark để chuẩn hóa và chiếu đặc trưng, và Multiple Instance Learning (MIL) để chấm điểm từ nhãn cấp video. Trên 976 video từ MNNIT và Zenodo, cả hai phiên bản trích được **4.479 đoạn-người từ 917 video**, mỗi đoạn có **1.160 đặc trưng**.
 
-Trên dữ liệu MNNIT và Zenodo, NB02 trích xuất **4.479 đoạn-người từ 917/976 video**. Mỗi đoạn có **1.160 đặc trưng**.
+## Thực nghiệm v1
 
-| Biểu diễn | Giảm số chiều | Phương sai giữ lại trên validation | Parquet | AP validation của MIL |
-| --- | ---: | ---: | ---: | ---: |
-| Baseline chuẩn hóa · 1.160 chiều | 0,00% | 100,00% | 19,91 MiB | 0,7973 |
-| Spark PCA · 128 chiều | 88,97% | 78,79% | 2,27 MiB | **0,8387** |
-| Spark PCA · 218 chiều | 81,21% | **85,03%** | 3,81 MiB | 0,8307 |
-| Spark PCA · 232 chiều | 80,00% | 85,79% | 4,05 MiB | 0,8106 |
+V1 là lần khảo sát ban đầu để xác định mức giảm chiều phù hợp và chọn một cấu hình MIL để đánh giá test.
 
-**218 chiều** là mức nhỏ nhất trong cơ sở Spark PCA đã fit đạt mục tiêu giữ ít nhất 85% phương sai trên validation. **128 chiều** cho AP validation cao nhất trong 25 cấu hình MIL của lượt chạy đã lưu và được chọn để đánh giá test.
-
-Trên test, MIL với Spark PCA 128 đạt **AP 0,7758**, **ROC-AUC 0,7202** và **F1 0,7374** trên **132/147 video (89,80%)** có đặc trưng. Tại ngưỡng phân loại chọn từ validation, mô hình cảnh báo đúng 66/76 video Shoplifting và cảnh báo sai 37/56 video Normal có điểm. Trong 15 video test thiếu đặc trưng có 13 Normal và 2 Shoplifting.
-
-## Chạy thực nghiệm trên Kaggle
-
-| Bước | Notebook | Đầu vào và đầu ra |
+| Giai đoạn | Notebook | Nội dung và đầu ra |
 | --- | --- | --- |
-| 01 | [Kiểm tra dữ liệu và chia tập](notebooks/01-data-audit-split.ipynb) | Đặt `DATA_ROOT` tới thư mục chứa video theo nguồn và nhãn. Kiểm tra metadata, gom các video trùng đã phát hiện rồi xuất `split_manifest.csv`. |
-| 02 | [Trích xuất Flow + HOG](notebooks/02-optical-flow-features.ipynb) | Gắn dữ liệu video và manifest từ NB01. Sửa `MANIFEST` theo phiên chạy, kiểm tra các đường dẫn MP4 và dùng `MAX_VIDEOS=None` để xử lý toàn bộ. |
-| 03 | [So sánh giảm chiều và chọn k](notebooks/03-spark-pca-three-methods-testk.ipynb) | Gắn `flow_hog_features.npz`, `feature_config.json` và `expected_videos.csv` từ NB02. Chạy CPU và xuất Parquet, tham số chiếu cùng bảng chất lượng. |
-| 04 | [Huấn luyện và đánh giá MIL](notebooks/04-train-evaluate-mil-3method-testk.ipynb) | Gắn toàn bộ output NB03. Notebook huấn luyện theo manifest, chọn mô hình trên validation và xuất kết quả test cùng bộ mô hình cho demo. |
+| 01 · Kiểm tra và chia dữ liệu | [NB01 v1](notebooks/01-data-audit-split.ipynb) | Kiểm tra metadata và khả năng giải mã, gom các bản trùng phát hiện bằng SHA-256 và fingerprint, rồi chia 683 train, 146 validation và 147 test. Xuất `split_manifest.csv`. |
+| 02 · Trích xuất đặc trưng | [NB02 v1](notebooks/02-optical-flow-features.ipynb) | Lấy mẫu khoảng 5 FPS, theo dõi người và tính Flow + HOG theo cửa sổ 2 giây, bước trượt 1 giây. Xuất `flow_hog_features.npz`, `feature_config.json` và `expected_videos.csv`. |
+| 03 · Giảm chiều | [NB03 v1](notebooks/03-spark-pca-three-methods-testk.ipynb) | Nạp đặc trưng vào driver rồi đưa sang Spark. Fit bộ chuẩn hóa và cơ sở chiếu trên train. So sánh Spark PCA, randomized SVD trực tiếp trên driver và PCA ngẫu nhiên trên ma trận Gram. Xuất embedding Parquet và `reduction_quality.csv`. |
+| 04 · Huấn luyện và đánh giá | [NB04 v1](notebooks/04-train-evaluate-mil-3method-testk.ipynb) | Chạy một seed, chọn cấu hình theo AP validation và ngưỡng theo F1 validation. Chỉ đưa cấu hình đã chọn ra test. |
 
-NB01 chia train, validation và test theo nhóm nội dung đã phát hiện. NB02 lấy mẫu khoảng 5 FPS và tạo vector Flow + HOG trên cửa sổ 2 giây của từng track. Video không tạo được cửa sổ hợp lệ xuất hiện trong `missing_feature_videos.csv`. Dùng `extraction_errors.csv` để đối chiếu các lỗi xử lý đã ghi.
+Spark PCA cần **218 chiều** để giữ ít nhất 85% phương sai trên validation. PCA 128 đạt AP validation **0,8387** và được chọn để đánh giá test. Trên **132/147 video có đặc trưng**, cấu hình này đạt AP **0,7758**, ROC-AUC **0,7202**, F1 **0,7374** và recall **86,84%**. Có **37/56 video Normal** bị báo nhầm ở ngưỡng đã chọn.
 
-NB03 fit bộ chuẩn hóa và ba cơ sở chiếu chỉ trên train. Ba nhánh gồm Spark PCA (`pca`), randomized SVD trực tiếp trên driver (`rsvd`) và PCA ngẫu nhiên trên ma trận Gram (`rsvd_gram`). Notebook fit đến 232 chiều, tính phương sai tích lũy của Spark PCA trên validation và tự thêm mức nhỏ nhất đạt 85% vào danh sách xuất của cả ba nhánh. Lượt đã lưu xuất 25 biểu diễn, gồm một baseline và tám mức chiều cho mỗi nhánh. Xem phương sai, sai số tái tạo và dung lượng trong `reduction_quality.csv`. Các số đo Spark đã lưu dùng cấu hình cục bộ `local[2]`.
+Sau khi đối chiếu tên file, các clip Zenodo có chung tiền tố video gốc vẫn xuất hiện ở cả train và test. Đây là lý do v2 chia lại dữ liệu theo nhóm video gốc và chạy lại các phép so sánh.
 
-NB03 mặc định ghi vào `/kaggle/working/retail_reduction_testk_218`. Nếu có nhiều bộ input, đặt `RETAIL_FEATURE_DIR` ở NB03 hoặc `RETAIL_REDUCTION_DIR` ở NB04 trước cell đọc dữ liệu. Khi chạy NB04 trong phiên Kaggle riêng, dùng đường dẫn input thực tế chứa `reduction_manifest.json`.
+## Thực nghiệm v2
 
-NB04 gộp tối đa ba logit đoạn-người cao nhất để chấm điểm video. Notebook chọn cấu hình theo Average Precision (AP) và chọn ngưỡng phân loại theo F1 trên validation. Test dùng cấu hình và ngưỡng đã chốt. Xem `validation_comparison.csv`, `test_metrics.json` và `test_predictions.csv` trong `/kaggle/working/retail_mil_models`.
+V2 là kết quả chính của đồ án. Các clip Zenodo có chung tiền tố trước hậu tố `_TrimN` được gom cùng nhóm, bên cạnh các bản trùng đã phát hiện. Mỗi nhóm chỉ thuộc một tập. Ba cấu hình chính được đánh giá trên cùng test qua ba seed (42, 73, 101).
+
+| Giai đoạn | Notebook | Nội dung và đầu ra |
+| --- | --- | --- |
+| 01 · Chia theo video gốc | [NB01 v2](notebooks/01-data-audit-split-v2.ipynb) | Tạo 454 nhóm và chia 687 train, 147 validation, 142 test. Xuất `split_manifest.csv` và `split_summary.csv`. |
+| 02 · Trích xuất và kiểm tra độ phủ | [NB02 v2](notebooks/02-optical-flow-features-v2.ipynb) | Dùng thiết lập Flow + HOG của v1 với manifest mới. Xuất thêm `segment_features.parquet`, ghi trạng thái video thiếu đặc trưng và lưu SHA-256 của trọng số YOLO. |
+| 03 · Giảm chiều và đo hiệu năng Spark | [NB03 v2](notebooks/03-spark-pca-three-methods-v2.ipynb) | Spark đọc Parquet trực tiếp. Fit bộ chuẩn hóa và cơ sở chiếu trên train, chọn mốc phương sai trên validation. Xuất embedding, `reduction_manifest.json`, `reduction_quality.csv` và `spark_scaling.csv` khi bật benchmark. |
+| 04 · Đối chứng, đánh giá và đóng gói | [NB04 v2](notebooks/04-train-evaluate-mil-v2.ipynb) | So sánh các biểu diễn, Flow-only/HOG-only, cách gộp điểm và baseline metadata. Chọn ngưỡng theo mục tiêu FPR tối đa 20% trên các video Normal có điểm ở validation. Báo độ phủ theo nguồn và xuất bundle demo. |
+
+### Kết quả chính v2
+
+| Cấu hình | Phương sai giữ lại trên validation | Parquet | AP test (trung bình ± độ lệch chuẩn) | FPR test | Recall test |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Raw Flow + HOG · 1.160 chiều | 100% | 19,91 MiB | **0,7444 ± 0,0126** | 24,19% | 58,11% |
+| Spark PCA · 128 chiều | 79,25% | **2,26 MiB** | 0,7211 ± 0,0105 | 24,19% | 55,86% |
+| Spark PCA · 210 chiều | **85,02%** | 3,66 MiB | 0,7127 ± 0,0100 | 30,65% | **66,22%** |
+
+AP (Average Precision) đo khả năng xếp hạng video. FPR là tỷ lệ video Normal bị báo nhầm ở ngưỡng đã chọn. Chỉ số test tính trên **136/142 video có đặc trưng (95,77%)**, gồm 62/67 video Normal và 74/75 video Shoplifting. FPR và recall trong bảng là trung bình ba seed.
+
+PCA 128 giảm **88,97% số chiều** và cho file Parquet nhỏ hơn khoảng **8,8 lần**, với AP test giảm **0,0233** so với Raw trên cùng tập test v2. PCA 210 là mức nhỏ nhất đạt mục tiêu giữ 85% phương sai. Ở ngưỡng đã chọn, cấu hình này có recall cao hơn và FPR cũng cao hơn. V1 và v2 dùng tập test và quy tắc chọn ngưỡng khác nhau, do đó phép so sánh chính của đồ án là **Raw và PCA 128 trong v2**.
+
+Benchmark v2 chạy trên Spark `local[2]`. Thời gian riêng của bước fit PCA là **2,34 giây** với 3.210 dòng train, **4,20 giây** với 12.840 dòng và **13,45 giây** với 51.360 dòng. Hai mức lớn hơn được tạo bằng cách nhân bản hàng để đo chi phí xử lý.
+
+## Chạy lại thực nghiệm trên Kaggle
+
+Chạy tuần tự **NB01 → NB02 → NB03 → NB04** trong cùng phiên bản. Gắn output bước trước vào bước sau. Khi chạy ở các phiên riêng, dùng đường dẫn thực tế dưới `/kaggle/input`. Đặt biến môi trường trong một cell trước cell đọc cấu hình, ví dụ `os.environ['RETAIL_FEATURE_DIR'] = '/kaggle/input/.../retail_flow_v2'`.
+
+| Bước | Thiết lập v1 | Thiết lập v2 | Thư mục output mặc định dưới `/kaggle/working` (v1 / v2) |
+| --- | --- | --- | --- |
+| 01 | Sửa `DATA_ROOT` trong notebook. | Đặt `RETAIL_DATA_ROOT` tới thư mục video. Có thể bổ sung nhóm đã xác minh bằng `REVIEWED_PAIRS`. | `retail_flow` / `retail_split_v2` |
+| 02 | Sửa `MANIFEST` tới CSV của NB01 v1. | Đặt `RETAIL_SPLIT_MANIFEST` tới CSV của NB01 v2. Nếu thay vị trí mount video, đặt thêm `RETAIL_DATA_ROOT`. | `retail_flow` / `retail_flow_v2` |
+| 03 | `RETAIL_FEATURE_DIR` trỏ tới thư mục chứa `flow_hog_features.npz`. | `RETAIL_FEATURE_DIR` trỏ tới thư mục chứa `segment_features.parquet`. Đặt `RETAIL_BENCHMARK=1` để đo hiệu năng. | `retail_reduction_testk_218` / `retail_reduction_v2` |
+| 04 | `RETAIL_REDUCTION_DIR` trỏ tới thư mục chứa `reduction_manifest.json` của v1. | `RETAIL_REDUCTION_DIR` trỏ tới thư mục chứa `reduction_manifest.json` của v2. | `retail_mil_models` / `retail_mil_models_v2` |
+
+Giữ `MAX_VIDEOS=None` ở NB02 khi chạy toàn bộ dữ liệu. Dùng `missing_feature_videos.csv` và `extraction_errors.csv` để kiểm tra các video thiếu đặc trưng. Để lấy số liệu v2 cho báo cáo, dùng `reduction_quality.csv` và `spark_scaling.csv` từ NB03, cùng `validation_seed_summary.csv` và `test_summary.csv` từ NB04. Trong `test_predictions.csv`, video thiếu đặc trưng được ghi trạng thái `no_features`.
 
 ## Chạy demo Streamlit
 
-Tải bốn file từ cùng một lượt NB04 và đặt vào thư mục sau:
+Dùng bundle từ **NB04 v2**. Bundle đã xuất chọn **Raw Flow + HOG, 1.160 chiều, seed 101**, với ngưỡng điểm cấp video **0,7386**. Đây là một lần huấn luyện cụ thể. Xem `test_metrics.json` cho chỉ số của bundle và `test_summary.csv` cho kết quả qua ba seed.
+
+Lấy bốn file cùng lượt chạy từ `/kaggle/working/retail_mil_models_v2/` và đặt vào:
 
 ```text
-artifacts/retail_mil_models/
+artifacts/retail_mil_models_v2/
 ├── feature_config.json
 ├── mil.pt
 ├── model_config.json
 └── preprocess.joblib
 ```
 
-Dùng bộ mô hình do bạn tạo hoặc từ nguồn tin cậy vì demo nạp `preprocess.joblib`. Có thể đặt `RETAIL_MODEL_DIR` để dùng thư mục khác. Nếu đã có `yolov8n.pt`, đặt file ở thư mục gốc dự án hoặc dùng `RETAIL_YOLO_WEIGHTS` để trỏ tới trọng số. Ultralytics có thể tải trọng số ở lần phân tích đầu tiên.
-
-Từ thư mục gốc, dùng Python 3.10 hoặc 3.11:
+Từ thư mục gốc, dùng Python 3.10 hoặc 3.11 và đúng trọng số YOLO đã dùng trong NB02 v2. Demo kiểm tra SHA-256 theo cấu hình đã lưu.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r demo/requirements.txt
+
+RETAIL_MODEL_DIR=artifacts/retail_mil_models_v2 \
+RETAIL_YOLO_WEIGHTS=yolov8n.pt \
 python -m streamlit run demo/app.py
 ```
 
-Mở <http://127.0.0.1:8501>.
+Mở <http://127.0.0.1:8501>. Có hai chế độ:
 
-- **Tải video.** Chọn MP4 dung lượng tối đa 100 MB. Demo tự phân tích, dựng bản phát lại có khung và hiển thị điểm theo thời gian. Sau khi chỉnh thanh **Ngưỡng tô khung theo điểm đoạn** trong sidebar, bấm **Áp dụng ngưỡng** để dựng lại khung từ điểm đã tính. Trong lúc chọn ngưỡng, bản phát lại hiện tại vẫn dùng ngưỡng đã áp dụng trước đó.
-- **Camera trực tiếp.** Bấm **Mở camera** để dùng camera của máy chạy Streamlit. Thanh ngưỡng trong sidebar điều khiển cảnh báo theo đoạn. Trên macOS, cấp quyền Camera cho ứng dụng chạy Streamlit nếu hệ thống yêu cầu. Bấm **Dừng camera** khi xem xong.
+- **Tải video MP4 (tối đa 100 MB).** Xem điểm theo thời gian và bản phát lại có khung đánh dấu. Sau khi chỉnh **Ngưỡng tô khung theo điểm đoạn**, bấm **Áp dụng ngưỡng** để dựng lại bản phát.
+- **Camera trực tiếp.** Dùng camera của máy chạy Streamlit. Cấp quyền camera nếu hệ điều hành yêu cầu và bấm **Dừng camera** khi xem xong.
 
-Thanh ngưỡng dùng cho điểm đoạn. Kết quả phân loại toàn video dùng ngưỡng đã lưu từ validation. Điểm và khung đánh dấu các đoạn cần người xem rà soát. Demo chạy với bộ mô hình NB04 và trọng số YOLO. Spark và Java dùng ở bước NB03.
+Ngưỡng tô khung áp dụng cho điểm đoạn. Quyết định cấp video dùng ngưỡng lưu trong bundle. Các khung đánh dấu dùng để hỗ trợ người xem rà soát.
 
-## Thực nghiệm v2 theo video gốc
+### Đối chiếu điểm giữa notebook và demo
 
-Kết quả ở đầu README thuộc lần chạy ban đầu. Dùng các thư mục v2 riêng để so sánh trên phép chia theo nhóm.
-
-| Bước | Notebook | Thiết lập và đầu ra |
-| --- | --- | --- |
-| 01 | [Chia theo video gốc](notebooks/01-data-audit-split-v2.ipynb) | Đặt `RETAIL_DATA_ROOT` trỏ tới dữ liệu. Kiểm tra các nhóm Zenodo theo tiền tố `main…_TrimN` và nhập thêm `REVIEWED_PAIRS` nếu xác minh được các clip từ cùng phiên quay. Output mặc định `retail_split_v2/split_manifest.csv` trong `/kaggle/working`. |
-| 02 | [Trích Flow + HOG](notebooks/02-optical-flow-features.ipynb) | Đặt `RETAIL_SPLIT_MANIFEST` tới manifest v2 đã mount, `RETAIL_FEATURE_DIR=/kaggle/working/retail_flow_v2` và `MAX_VIDEOS=None`. Đặt `RETAIL_DATA_ROOT` nếu vị trí mount video đã đổi. Lưu lại file trọng số YOLO đã sử dụng. |
-| 03 | [Giảm chiều bằng Spark](notebooks/03-spark-pca-three-methods-v2.ipynb) | Gắn output NB02 và đặt `RETAIL_FEATURE_DIR` tới thư mục chứa `segment_features.parquet`. Output mặc định `/kaggle/working/retail_reduction_v2`. Tùy chọn `RETAIL_BENCHMARK=1` ghi `spark_scaling.csv`. |
-| 04 | [Đối chứng và đánh giá MIL](notebooks/04-train-evaluate-mil-v2.ipynb) | Gắn output NB03. `RETAIL_REDUCTION_DIR` trỏ tới input và `RETAIL_MODEL_DIR` trỏ tới output, mặc định `/kaggle/working/retail_mil_models_v2`. Đặt `RETAIL_MAX_FPR` trước khi chạy, mặc định 0,20 trên các video Normal có điểm ở validation. |
-
-Trên Kaggle, đặt biến môi trường bằng `os.environ['TÊN_BIẾN'] = 'giá trị'` trong một cell trước cell đọc thiết lập. Khi chạy ở phiên Kaggle khác, dùng đường dẫn thực tế trong `/kaggle/input` của output đã gắn. Lưu `split_manifest.csv` cùng kết quả để đối chiếu các clip.
-
-Đọc `validation_seed_summary.csv` để so sánh các đối chứng qua ba seed. Đọc `test_summary.csv` để xem độ phủ, AP và tỷ lệ báo giả theo nguồn. Các video thiếu đặc trưng có trạng thái `no_features` trong `test_predictions.csv`. AP, ROC-AUC và FPR tính trên các video có điểm. Cột `misses_or_unscored` cộng cả video Shoplifting thiếu điểm. Ngưỡng chọn ở validation có thể cho FPR khác trên test.
-
-Benchmark nhân bản hàng đặc trưng để đo hiệu năng Spark. Dùng `RETAIL_SPARK_MASTER` để so sánh các cấu hình, ví dụ `local[2]` và `local[4]`. Đặt thư mục output khác cho mỗi lần chạy và dùng Spark UI để xem tài nguyên của executor khi chạy trên cluster.
-
-### Kiểm tra demo với bundle v2
-
-Đặt `RETAIL_MODEL_DIR` tới bundle NB04 v2 và `RETAIL_YOLO_WEIGHTS` tới file trọng số NB02. Demo so SHA-256 với cấu hình đã lưu. [Danh sách phiên bản demo đã kiểm tra trên máy local](demo/requirements-repro.txt) là mốc tái lập cho môi trường Python 3.10 của máy này. Khi đối chiếu với Kaggle, xem thêm `package_versions` trong `feature_config.json`.
-
-Từ thư mục gốc, dùng manifest và bundle cùng lần chạy. Có thể thêm nhiều cờ `--video-id` để chọn clip cụ thể.
+Dùng manifest và bundle cùng lượt chạy. Có thể thêm nhiều cờ `--video-id` để chọn các clip cần đối chiếu. Xem [danh sách phiên bản demo đã kiểm tra](demo/requirements-repro.txt) và trường `package_versions` trong cấu hình đặc trưng khi điểm khác nhau giữa hai môi trường.
 
 ```bash
 python -m scripts.check_demo_parity \
@@ -95,4 +102,4 @@ python -m scripts.check_demo_parity \
   --output outputs/demo-parity-v2.csv
 ```
 
-Script đối chiếu độ phủ, điểm và quyết định ở ngưỡng đã lưu, rồi trả mã thoát 1 khi có sai khác ngoài dung sai. Việc kiểm định cảnh báo trực tiếp cần một tập CCTV dài, nhãn thời gian và quy tắc gộp các cảnh báo liên tiếp trước khi tính số báo giả mỗi giờ.
+Script đối chiếu độ phủ, điểm và quyết định ở ngưỡng đã lưu. Mã thoát là 1 nếu có sai khác ngoài dung sai.
