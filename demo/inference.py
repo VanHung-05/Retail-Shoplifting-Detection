@@ -1,5 +1,6 @@
 """Load the Notebook 04 bundle and score a video without Spark."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -94,7 +95,7 @@ def analyze_video(path, bundle, progress, weights):
         progress(min(.85, .85 * index / max(total_frames, 1)), 'Đang theo dõi người và đọc khung hình')
 
     rows = extract_video(
-        str(path), YOLO(weights), device=detector_device(), on_frame=observe,
+        str(path), YOLO(verified_weights(feature, weights)), device=detector_device(), on_frame=observe,
         **{key: feature[key] for key in ('sample_fps', 'window_sec', 'stride_sec', 'imgsz', 'max_people')},
     )
     if not rows:
@@ -180,3 +181,19 @@ def render_video(source, output, segments, observations, threshold):
 
 def detector_weights(config):
     return os.getenv('RETAIL_YOLO_WEIGHTS', config['detector'])
+
+
+def verified_weights(config, weights):
+    expected = config.get('detector_sha256')
+    if expected is None:
+        return weights
+    path = Path(weights)
+    if not path.is_file():
+        raise FileNotFoundError(f'Cần file trọng số YOLO đã dùng trong NB02: {path}')
+    with path.open('rb') as handle:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: handle.read(2**20), b''):
+            digest.update(chunk)
+    if digest.hexdigest() != expected:
+        raise ValueError(f'SHA-256 trọng số YOLO khác NB02: {path}')
+    return str(path.resolve())

@@ -7,7 +7,7 @@ from time import monotonic
 import cv2
 
 from demo.features import make_hog, segment_rows, track_frame
-from demo.inference import detector_device, detector_weights, draw_overlays, score_rows
+from demo.inference import detector_device, detector_weights, draw_overlays, score_rows, verified_weights
 
 
 class LiveCamera:
@@ -45,7 +45,7 @@ class LiveCamera:
             if not capture.isOpened():
                 raise RuntimeError('Không mở được camera. Kiểm tra quyền Camera và thiết bị đang sử dụng.')
             feature = bundle[0]
-            detector = YOLO(detector_weights(feature))
+            detector = YOLO(verified_weights(feature, detector_weights(feature)))
             device = detector_device()
             hog = make_hog()
             tracks = defaultdict(deque)

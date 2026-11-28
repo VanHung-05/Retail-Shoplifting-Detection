@@ -63,3 +63,36 @@ Mở <http://127.0.0.1:8501>.
 - **Camera trực tiếp.** Bấm **Mở camera** để dùng camera của máy chạy Streamlit. Thanh ngưỡng trong sidebar điều khiển cảnh báo theo đoạn. Trên macOS, cấp quyền Camera cho ứng dụng chạy Streamlit nếu hệ thống yêu cầu. Bấm **Dừng camera** khi xem xong.
 
 Thanh ngưỡng dùng cho điểm đoạn. Kết quả phân loại toàn video dùng ngưỡng đã lưu từ validation. Điểm và khung đánh dấu các đoạn cần người xem rà soát. Demo chạy với bộ mô hình NB04 và trọng số YOLO. Spark và Java dùng ở bước NB03.
+
+## Thực nghiệm v2 theo video gốc
+
+Kết quả ở đầu README thuộc lần chạy ban đầu. Dùng các thư mục v2 riêng để so sánh trên phép chia theo nhóm.
+
+| Bước | Notebook | Thiết lập và đầu ra |
+| --- | --- | --- |
+| 01 | [Chia theo video gốc](notebooks/01-data-audit-split-v2.ipynb) | Đặt `RETAIL_DATA_ROOT` trỏ tới dữ liệu. Kiểm tra các nhóm Zenodo theo tiền tố `main…_TrimN` và nhập thêm `REVIEWED_PAIRS` nếu xác minh được các clip từ cùng phiên quay. Output mặc định `retail_split_v2/split_manifest.csv` trong `/kaggle/working`. |
+| 02 | [Trích Flow + HOG](notebooks/02-optical-flow-features.ipynb) | Đặt `RETAIL_SPLIT_MANIFEST` tới manifest v2 đã mount, `RETAIL_FEATURE_DIR=/kaggle/working/retail_flow_v2` và `MAX_VIDEOS=None`. Đặt `RETAIL_DATA_ROOT` nếu vị trí mount video đã đổi. Lưu lại file trọng số YOLO đã sử dụng. |
+| 03 | [Giảm chiều bằng Spark](notebooks/03-spark-pca-three-methods-v2.ipynb) | Gắn output NB02 và đặt `RETAIL_FEATURE_DIR` tới thư mục chứa `segment_features.parquet`. Output mặc định `/kaggle/working/retail_reduction_v2`. Tùy chọn `RETAIL_BENCHMARK=1` ghi `spark_scaling.csv`. |
+| 04 | [Đối chứng và đánh giá MIL](notebooks/04-train-evaluate-mil-v2.ipynb) | Gắn output NB03. `RETAIL_REDUCTION_DIR` trỏ tới input và `RETAIL_MODEL_DIR` trỏ tới output, mặc định `/kaggle/working/retail_mil_models_v2`. Đặt `RETAIL_MAX_FPR` trước khi chạy, mặc định 0,20 trên các video Normal có điểm ở validation. |
+
+Trên Kaggle, đặt biến môi trường bằng `os.environ['TÊN_BIẾN'] = 'giá trị'` trong một cell trước cell đọc thiết lập. Khi chạy ở phiên Kaggle khác, dùng đường dẫn thực tế trong `/kaggle/input` của output đã gắn. Lưu `split_manifest.csv` cùng kết quả để đối chiếu các clip.
+
+Đọc `validation_seed_summary.csv` để so sánh các đối chứng qua ba seed. Đọc `test_summary.csv` để xem độ phủ, AP và tỷ lệ báo giả theo nguồn. Các video thiếu đặc trưng có trạng thái `no_features` trong `test_predictions.csv`. AP, ROC-AUC và FPR tính trên các video có điểm. Cột `misses_or_unscored` cộng cả video Shoplifting thiếu điểm. Ngưỡng chọn ở validation có thể cho FPR khác trên test.
+
+Benchmark nhân bản hàng đặc trưng để đo hiệu năng Spark. Dùng `RETAIL_SPARK_MASTER` để so sánh các cấu hình, ví dụ `local[2]` và `local[4]`. Đặt thư mục output khác cho mỗi lần chạy và dùng Spark UI để xem tài nguyên của executor khi chạy trên cluster.
+
+### Kiểm tra demo với bundle v2
+
+Đặt `RETAIL_MODEL_DIR` tới bundle NB04 v2 và `RETAIL_YOLO_WEIGHTS` tới file trọng số NB02. Demo so SHA-256 với cấu hình đã lưu. [Danh sách phiên bản demo đã kiểm tra trên máy local](demo/requirements-repro.txt) là mốc tái lập cho môi trường Python 3.10 của máy này. Khi đối chiếu với Kaggle, xem thêm `package_versions` trong `feature_config.json`.
+
+Từ thư mục gốc, dùng manifest và bundle cùng lần chạy. Có thể thêm nhiều cờ `--video-id` để chọn clip cụ thể.
+
+```bash
+python -m scripts.check_demo_parity \
+  --bundle artifacts/retail_mil_models_v2 \
+  --manifest /path/to/split_manifest.csv \
+  --data-root data \
+  --output outputs/demo-parity-v2.csv
+```
+
+Script đối chiếu độ phủ, điểm và quyết định ở ngưỡng đã lưu, rồi trả mã thoát 1 khi có sai khác ngoài dung sai. Việc kiểm định cảnh báo trực tiếp cần một tập CCTV dài, nhãn thời gian và quy tắc gộp các cảnh báo liên tiếp trước khi tính số báo giả mỗi giờ.
