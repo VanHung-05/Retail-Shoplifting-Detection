@@ -20,7 +20,7 @@ def make_hog():
 
 def track_frame(frame, detector, device, imgsz, max_people):
     result = detector.track(frame, classes=[0], tracker='bytetrack.yaml', persist=True,
-                            conf=.25, imgsz=imgsz, device=device, verbose=False)[0]
+                            conf=.7, imgsz=imgsz, device=device, verbose=False)[0]
     crops = {}
     if result.boxes is None or result.boxes.id is None:
         return crops
