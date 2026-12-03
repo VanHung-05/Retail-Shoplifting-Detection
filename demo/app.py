@@ -1,6 +1,5 @@
 """Local Streamlit dashboard for reviewing retail video."""
 
-import hashlib
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -46,7 +45,6 @@ bundle_key = () if missing else tuple((MODEL_DIR / name).stat().st_mtime_ns for 
 @st.cache_resource
 def model_bundle(directory, revision):
     return load_bundle(directory)
-
 
 
 def annotated_mp4(source_bytes, segments, observations, threshold):
@@ -144,72 +142,141 @@ if camera is not None:
     camera.stop()
     del st.session_state['live_camera']
 
+def process_upload(upload, bundle, threshold, progress):
+    source_bytes = upload.getvalue()
+    with TemporaryDirectory(prefix='retail-demo-') as tmp:
+        video_path = Path(tmp) / 'input.mp4'
+        video_path.write_bytes(source_bytes)
+        result = analyze_video(video_path, bundle, progress, detector_weights(bundle[0]))
+
+    entry = {'result': result}
+    _, segments, observations = result
+    progress(0.97, 'Đang tạo video phát lại')
+    try:
+        entry['annotated'] = annotated_mp4(source_bytes, segments, observations, threshold)
+    except Exception as error:
+        entry['playback_error'] = f'Không dựng được bản phát lại H.264: {error}'
+    return entry
+
+
 with st.container(border=True):
     st.subheader('Video đầu vào')
-    uploaded = st.file_uploader('Chọn video MP4 để phân tích', type=['mp4'])
-    source_bytes = uploaded.getvalue() if uploaded is not None else None
-    job_key = (hashlib.sha256(source_bytes).hexdigest(), bundle_key) if source_bytes else None
+    uploads = st.file_uploader(
+        'Chọn một hoặc nhiều video MP4', type=['mp4'], accept_multiple_files=True,
+    )
+    st.caption('Video được xử lý lần lượt theo thứ tự trong danh sách tải lên.')
     if missing:
         st.info('Đặt bốn file xuất từ NB04 vào thư mục mô hình để bật phân tích.')
 
-new_upload = st.session_state.get('job_key') != job_key
-if new_upload:
-    for key in ('result', 'annotated', 'analysis_message', 'analysis_error', 'playback_error'):
-        st.session_state.pop(key, None)
-    st.session_state['job_key'] = job_key
+if st.session_state.get('upload_bundle_revision') != bundle_key:
+    st.session_state['upload_results'] = {}
+    st.session_state['upload_bundle_revision'] = bundle_key
 
-if new_upload and job_key is not None and not missing and opencv_ready:
-    bar = st.progress(0.0, text='Đang mở video')
-    try:
-        with TemporaryDirectory(prefix='retail-demo-') as tmp:
-            video_path = Path(tmp) / 'input.mp4'
-            video_path.write_bytes(source_bytes)
-            result = analyze_video(
-                video_path, bundle, lambda fraction, label: bar.progress(fraction, text=label),
-                detector_weights(bundle[0]),
-            )
-        st.session_state['result'] = result
-        score, segments, observations = result
-        if score is None:
-            st.session_state['analysis_message'] = 'Video đã xử lý. Không có đoạn-người đủ điều kiện chấm điểm.'
+results = st.session_state['upload_results']
+files = {upload.file_id: upload for upload in uploads}
+for file_id in results.keys() - files.keys():
+    del results[file_id]
+
+if not uploads:
+    st.stop()
+
+if not missing and opencv_ready:
+    pending = [upload for upload in uploads if upload.file_id not in results]
+    if pending:
+        bar = st.progress(0.0, text='Đang chuẩn bị phân tích')
         try:
-            bar.progress(0.97, text='Đang tạo video phát lại')
-            st.session_state['annotated'] = annotated_mp4(
-                source_bytes, segments, observations, overlay_threshold,
-            )
-        except Exception as error:
-            st.session_state['playback_error'] = f'Không dựng được bản phát lại H.264: {error}'
-    except Exception as error:
-        st.session_state['analysis_error'] = f'Phân tích thất bại: {error}. Hãy xóa file và tải lại để thử lại.'
-    finally:
-        bar.empty()
+            for index, upload in enumerate(pending):
+                prefix = f'{index + 1}/{len(pending)} · {upload.name}'
 
-if st.session_state.get('analysis_error'):
-    st.error(st.session_state['analysis_error'])
+                def report(fraction, message):
+                    bar.progress((index + fraction) / len(pending), text=f'{prefix} · {message}')
 
-if st.session_state.get('playback_error'):
-    st.warning(st.session_state['playback_error'])
+                report(0.0, 'Đang mở video')
+                try:
+                    results[upload.file_id] = process_upload(upload, bundle, overlay_threshold, report)
+                except Exception as error:
+                    results[upload.file_id] = {'analysis_error': f'Phân tích thất bại: {error}'}
+                report(1.0, 'Đã xử lý' if 'result' in results[upload.file_id] else 'Phân tích thất bại')
+        finally:
+            bar.empty()
 
-if st.session_state.get('analysis_message'):
-    st.warning(st.session_state['analysis_message'])
+video_threshold = bundle[1]['video_threshold'] if not missing else None
+rows = []
+for index, (file_id, upload) in enumerate(files.items(), start=1):
+    entry = results.get(file_id, {})
+    result = entry.get('result')
+    score = result[0] if result is not None else None
+    if 'analysis_error' in entry:
+        label = 'Lỗi phân tích'
+    elif result is None:
+        label = 'Chưa xử lý'
+    elif score is None:
+        label = 'Không đủ dữ liệu'
+    else:
+        label = 'Cần xem lại' if score >= video_threshold else 'Dưới ngưỡng'
+    rows.append({'STT': index, 'Video': upload.name, 'Nhãn': label, 'Điểm video': score})
 
-result = st.session_state.get('result')
+st.subheader('Danh sách video')
+st.dataframe(rows, hide_index=True, use_container_width=True, column_config={
+    'Điểm video': st.column_config.NumberColumn(format='%.3f'),
+})
+
+options = {
+    file_id: f"{row['STT']}. {row['Video']} · {row['Nhãn']}"
+    for file_id, row in zip(files, rows)
+}
+selected_id = st.selectbox('Chọn video để xem chi tiết', list(options), format_func=options.__getitem__)
+upload = files[selected_id]
+entry = results.get(selected_id, {})
+result = entry.get('result')
+if 'analysis_error' in entry:
+    st.error(entry['analysis_error'])
+    if st.button('Thử lại video này'):
+        del results[selected_id]
+        st.rerun()
+
 if result is None:
-    if source_bytes:
-        st.video(source_bytes, format='video/mp4')
+    if upload.size:
+        st.video(upload.getvalue(), format='video/mp4')
     st.stop()
 
 score, segments, observations = result
 if score is None:
-    annotated = st.session_state.get('annotated')
-    if annotated is not None:
-        st.video(annotated[1], format='video/mp4', autoplay=True, muted=True)
-        st.download_button('Tải MP4 đã xử lý', annotated[1], 'retail-review.mp4', 'video/mp4')
-    elif source_bytes:
-        st.video(source_bytes, format='video/mp4')
+    st.warning('Video đã xử lý. Không có đoạn-người đủ điều kiện chấm điểm.')
+
+with st.sidebar:
+    if st.button('Áp dụng ngưỡng cho video đang xem'):
+        with st.spinner('Đang xuất video H.264…'):
+            try:
+                entry['annotated'] = annotated_mp4(
+                    upload.getvalue(), segments, observations, overlay_threshold,
+                )
+                entry.pop('playback_error', None)
+            except Exception as error:
+                entry['playback_error'] = f'Không dựng được bản phát lại H.264: {error}'
+
+if 'playback_error' in entry:
+    st.warning(entry['playback_error'])
+
+
+def show_playback(upload, annotated, threshold):
+    st.subheader('Phát lại video')
+    if annotated is None:
+        st.video(upload.getvalue(), format='video/mp4')
+        return
+
+    rendered_threshold, video_bytes = annotated
+    if rendered_threshold != threshold:
+        st.sidebar.caption(f'Bản phát lại hiện dùng ngưỡng {rendered_threshold:.2f}.')
+    st.video(video_bytes, format='video/mp4')
+    st.download_button('Tải MP4 có khung', video_bytes, f'{Path(upload.name).stem}-review.mp4', 'video/mp4')
+    st.caption('Đỏ: đạt ngưỡng đoạn. Xanh: dưới ngưỡng đoạn. Xám: chưa có điểm. Bản xuất không có âm thanh.')
+
+
+if score is None:
+    show_playback(upload, entry.get('annotated'), overlay_threshold)
     st.stop()
 
-video_threshold = config['video_threshold']
 st.subheader('Kết quả phân tích')
 metrics = st.columns(4)
 metrics[0].metric('Điểm video', f'{score:.3f}')
@@ -220,27 +287,7 @@ st.caption('Điểm đoạn giúp chọn vị trí cần rà soát. Nhãn dùng 
 
 left, right = st.columns([3, 2], gap='large')
 with left:
-    st.subheader('Phát lại video')
-    if st.sidebar.button('Áp dụng ngưỡng'):
-        with st.spinner('Đang xuất video H.264…'):
-            try:
-                st.session_state['annotated'] = annotated_mp4(
-                    source_bytes, segments, observations, overlay_threshold,
-                )
-            except Exception as error:
-                st.error(f'Lỗi khi xuất video: {error}')
-    annotated = st.session_state.get('annotated')
-    if annotated is not None:
-        if annotated[0] != overlay_threshold:
-            st.sidebar.caption(
-                f'Video đang dùng ngưỡng {annotated[0]:.2f}. '
-                'Bấm Áp dụng ngưỡng cho video để cập nhật khung.'
-            )
-        st.video(annotated[1], format='video/mp4', autoplay=True, muted=True)
-        st.download_button('Tải MP4 có khung', annotated[1], 'retail-review.mp4', 'video/mp4')
-        st.caption('Đỏ: đạt ngưỡng đoạn. Xanh: dưới ngưỡng đoạn. Xám: chưa có điểm. Bản xuất không có âm thanh.')
-    else:
-        st.video(source_bytes, format='video/mp4')
+    show_playback(upload, entry.get('annotated'), overlay_threshold)
 
 with right:
     st.subheader('Điểm theo thời gian')
@@ -266,4 +313,4 @@ st.dataframe(table, hide_index=True, use_container_width=True, column_config={
     'end': st.column_config.NumberColumn('Kết thúc (s)', format='%.2f'),
     'score': st.column_config.NumberColumn('Điểm đoạn', format='%.3f'),
 })
-st.download_button('Tải bảng điểm CSV', table.to_csv(index=False).encode(), 'retail-segments.csv', 'text/csv')
+st.download_button('Tải bảng điểm CSV', table.to_csv(index=False).encode(), f'{Path(upload.name).stem}-segments.csv', 'text/csv')
